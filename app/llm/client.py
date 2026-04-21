@@ -20,7 +20,7 @@ class Client:
     
     def generate(self, user_input: str):
         response = self.client.chat.completions.create(
-            model = "openai/qwen3-4b",
+            model = "openai/nemotron-3-nano-4b",
             messages = [{"role": "user", "content": user_input, "today": today}]
         )
         return response.choices[0].message.content
