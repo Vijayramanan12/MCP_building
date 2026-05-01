@@ -4,5 +4,5 @@ class ChatAgent:
     def __init__(self):
         self.llm = Client()
         
-    async def run(self, text:str):
-        return self.llm.generate_chat(text)
+    async def run(self, messages: list):
+        return self.llm.generate_chat(messages)

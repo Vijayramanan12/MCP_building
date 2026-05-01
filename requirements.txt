@@ -4,3 +4,4 @@ openai==1.51.0
 httpx==0.28.1
 fastmcp>=3.2.4
 mcp>=1.27.0
+duckduckgo_search==8.1.1

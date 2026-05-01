@@ -1,70 +1,46 @@
-import requests
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
-MCP_URL = "http://localhost:8001"
+MCP_SERVER = ["python", "/Users/vijayramanan/VS code/blink/app/mcp_server/server.py"]
 
+# Persistent session — started once, reused forever
+_session: ClientSession | None = None
+_context_stack = None
 
-def _parse_sse(raw_text: str) -> dict:
-    """
-    SSE responses look like:
-        event: message
-        data: {"jsonrpc": "2.0", "id": 1, "result": {...}}
-    
-    We only care about the line starting with 'data:'
-    """
-    import json
-    for line in raw_text.splitlines():
-        if line.startswith("data:"):
-            return json.loads(line[len("data:"):].strip())
-    raise ValueError(f"No data line found in SSE response:\n{raw_text}")
+async def get_session() -> ClientSession:
+    global _session, _context_stack
 
+    if _session is not None:
+        return _session
 
-def _initialize_session() -> str:
-    """Handshake with MCP server to get a session ID."""
-    payload = {
-        "jsonrpc": "2.0",
-        "id": 0,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": {
-                "name": "task-agent",
-                "version": "1.0.0"
-            }
-        }
-    }
-    headers = {"Accept": "application/json, text/event-stream"}
-    response = requests.post(f"{MCP_URL}/mcp", json=payload, headers=headers)
+    server_params = StdioServerParameters(
+        command=MCP_SERVER[0],
+        args=MCP_SERVER[1:],
+    )
 
-    session_id = response.headers.get("Mcp-Session-Id")
-    if not session_id:
-        raise RuntimeError(f"No session ID returned: {response.text}")
-    return session_id
+    # Keep the context managers alive across calls
+    from contextlib import AsyncExitStack
+    _context_stack = AsyncExitStack()
+
+    read, write = await _context_stack.enter_async_context(stdio_client(server_params))
+    _session = await _context_stack.enter_async_context(ClientSession(read, write))
+    await _session.initialize()
+
+    return _session
 
 
-def call_tool(tool_name: str, input_data: dict):
+async def call_tool(tool_name: str, input_data: dict):
     try:
-        session_id = _initialize_session()
-
-        payload = {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {
-                "name": tool_name,
-                "arguments": input_data
-            }
-        }
-        headers = {
-            "Accept": "application/json, text/event-stream",
-            "Mcp-Session-Id": session_id
-        }
-        response = requests.post(f"{MCP_URL}/mcp", json=payload, headers=headers)
-
-        # ✅ Print raw response so you can see exactly what's coming back
-        print("RAW RESPONSE:", repr(response.text))
-
-        return _parse_sse(response.text)
-
+        session = await get_session()
+        result = await session.call_tool(tool_name, input_data)
+        return result.content[0].text if result.content else None
     except Exception as e:
         return {"error": str(e)}
+
+
+async def close_session():
+    global _session, _context_stack
+    if _context_stack:
+        await _context_stack.aclose()
+    _session = None
+    _context_stack = None
